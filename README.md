@@ -6,6 +6,14 @@ An unlicensed, easily customizable hockey general manager sim with a 3D match en
 
 Open `project.godot` in Godot 4.8 and press F5. You can also run `godot --path .` from the repository root. Godot imports the assets on first launch.
 
+## Install and update on Windows
+
+1. [Download the repository ZIP](https://github.com/jaysleftfoot-hue/BonSportsProHockey/archive/refs/heads/main.zip) and extract it.
+2. Open the `installer` folder and double-click **Install or Update Bon Hockey.cmd**. If Windows PowerShell blocks the downloaded script, right-click `BonHockey.ps1`, select **Properties**, check **Unblock**, and try again.
+3. When prompted, select `Godot_v4.8-stable_win64.exe` from the original Bon Hockey test copy. The installer keeps a copy in your install folder.
+
+Use the **Play Bon Hockey** and **Update Bon Hockey** desktop shortcuts after that. The installer puts game files in `%LOCALAPPDATA%\BonHockey`, checks GitHub for updates, and prepares new assets before switching versions. The last installed version is kept in the `previous` folder. Saves, mods, and graphics added through the game stay in Godot's separate `user://` folders. Put custom assets there so they carry across updates.
+
 ## Make your own league
 
 A league is a folder with a `league.json` file. Copy `leagues/default` into either place, rename it and edit it:
