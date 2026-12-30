@@ -27,20 +27,25 @@ function Find-Godot {
         }
     }
 
-    Add-Type -AssemblyName System.Windows.Forms
-    $dialog = New-Object System.Windows.Forms.OpenFileDialog
+    $temp = Join-Path $install ('godot-' + [guid]::NewGuid().ToString('N'))
+    [void](New-Item -ItemType Directory -Path $temp)
     try {
-        $dialog.Title = 'Select the Godot 4.8 Windows executable from your Bon Hockey test copy'
-        $dialog.Filter = 'Windows executables (*.exe)|*.exe'
-        if ($dialog.ShowDialog() -ne [System.Windows.Forms.DialogResult]::OK) {
-            throw 'No Godot executable selected. Run the installer again when your test copy is available.'
+        $zip = Join-Path $temp 'godot.zip'
+        Write-Host 'Downloading official Godot 4.8 runtime...'
+        Invoke-WebRequest -Uri 'https://github.com/godotengine/godot/releases/download/4.8-stable/Godot_v4.8-stable_win64.exe.zip' -UseBasicParsing -TimeoutSec 600 -OutFile $zip
+        if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne 'a7e86c1dcbf8a1846f5f26c3d35a2bdd222459b5fc74c52f13f4422941e38001') {
+            throw 'Godot download checksum mismatch.'
         }
-        return $dialog.FileName
+        Expand-Archive -LiteralPath $zip -DestinationPath $temp
+        $exe = Get-ChildItem -LiteralPath $temp -Recurse -Filter 'Godot_v4.8-stable_win64.exe' | Select-Object -First 1
+        if (-not $exe) { throw 'Godot executable missing from archive.' }
+        $downloaded = Join-Path $install 'downloaded-godot.exe'
+        Copy-Item -LiteralPath $exe.FullName -Destination $downloaded -Force
+        return $downloaded
     } finally {
-        $dialog.Dispose()
+        Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
-
 function Add-Shortcuts {
     $desktop = [Environment]::GetFolderPath('DesktopDirectory')
     if (-not $desktop -or -not (Test-Path -LiteralPath $desktop -PathType Container)) {
@@ -62,12 +67,15 @@ function Add-Shortcuts {
 
 try {
     [void](New-Item -ItemType Directory -Path $install -Force)
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     try {
         $lock = [IO.File]::Open((Join-Path $install 'install.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
     } catch [IO.IOException] {
         throw 'Bon Hockey is running or updating. Close it and try again.'
     }
 
+    Start-Transcript -Path (Join-Path $install 'installer.log') -Append | Out-Null
+    $logging = $true
     if ($Play) {
         if (-not (Test-Path -LiteralPath (Join-Path $game $versionFile) -PathType Leaf)) {
             throw 'Run Install or Update Bon Hockey first.'
@@ -91,6 +99,7 @@ try {
         try {
             Copy-Item -LiteralPath $sourceEngine -Destination $engineCandidate
             Move-Item -LiteralPath $engineCandidate -Destination $engine
+            if ($sourceEngine -eq (Join-Path $install 'downloaded-godot.exe')) { Remove-Item -LiteralPath $sourceEngine -Force }
         } finally {
             if (Test-Path -LiteralPath $engineCandidate) {
                 Remove-Item -LiteralPath $engineCandidate -Force
@@ -121,9 +130,10 @@ try {
         }
 
         Write-Host 'Preparing game assets. This can take a few minutes.'
-        $import = Start-Process -FilePath $engine -ArgumentList @('--headless', '--editor', '--path', ('"{0}"' -f $next), '--import') -Wait -PassThru -NoNewWindow
+        $importLog = Join-Path $install 'godot-import.log'
+        $import = Start-Process -FilePath $engine -ArgumentList @('--headless', '--editor', '--path', ('"{0}"' -f $next), '--import', '--log-file', ('"{0}"' -f $importLog)) -Wait -PassThru -NoNewWindow
         if ($import.ExitCode -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $next '.godot/global_script_class_cache.cfg') -PathType Leaf)) {
-            throw 'Godot could not prepare the downloaded game. Check that you selected the Godot 4.8 executable.'
+            throw 'Godot could not prepare the downloaded game. See godot-import.log in your BonHockey installation folder.'
         }
         Set-Content -LiteralPath (Join-Path $next $versionFile) -Value $revision -Encoding Ascii
 
@@ -158,13 +168,15 @@ try {
     Add-Shortcuts
     Write-Host 'Use Play Bon Hockey or Update Bon Hockey on your desktop.'
 } catch {
-    [Console]::Error.WriteLine($_.Exception.Message)
+    Write-Host ($_ | Out-String) -ForegroundColor Red
+    Write-Host "Logs: $install"
     exit 1
 } finally {
     # Keep the backup if an interrupted swap left it in the staging directory.
     if ($stage -and -not (Test-Path -LiteralPath (Join-Path $stage 'old-game'))) {
         Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
     }
+    if ($logging) { Stop-Transcript | Out-Null }
     if ($lock) {
         $lock.Dispose()
     }
